@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BinLens AI — Waste Sorting & CO2 Impact Tracker</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: #f4f7f5;
+      color: #18261e;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 780px; margin: 0 auto; padding: 28px 16px 48px; }
+    h1 { margin: 0 0 6px; font-size: 1.9rem; color: #0f5132; }
+    .sub { margin: 0 0 22px; color: #466052; }
+    .card {
+      background: #fff;
+      border: 1px solid #d7e3dc;
+      border-radius: 12px;
+      padding: 18px;
+      margin-bottom: 16px;
+      box-shadow: 0 2px 6px rgba(15, 81, 50, 0.05);
+    }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; }
+    input[type="text"], input[type="number"] {
+      padding: 11px 12px;
+      border: 1px solid #b9cdc2;
+      border-radius: 8px;
+      font-size: 1rem;
+    }
+    input[type="text"] { flex: 1 1 260px; }
+    input[type="number"] { width: 130px; }
+    button {
+      padding: 11px 16px;
+      border: 0;
+      border-radius: 8px;
+      background: #146c43;
+      color: #fff;
+      font-weight: 600;
+      font-size: 0.98rem;
+      cursor: pointer;
+    }
+    button:hover { background: #0f5132; }
+    .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .chip {
+      background: #e9f3ed;
+      color: #145334;
+      font-size: 0.86rem;
+      padding: 6px 10px;
+      font-weight: 500;
+    }
+    .chip:hover { background: #d5e9dd; }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: #fff;
+      margin-bottom: 8px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+    }
+    .stat {
+      background: #f0f6f2;
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .stat strong { display: block; font-size: 1.35rem; color: #0f5132; }
+    ul { margin: 8px 0 0; padding-left: 18px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>BinLens AI</h1>
+    <p class="sub">Instant household waste sorting, contamination checks, and estimated CO2e savings.</p>
+
+    <div class="card">
+      <div class="row">
+        <input id="itemInput" type="text" placeholder="Describe an item (e.g., PET bottle, greasy pizza box, dead battery)" />
+        <input id="massInput" type="number" step="0.01" min="0.01" placeholder="Mass (kg)" />
+        <button id="sortBtn">Sort &amp; Log</button>
+      </div>
+      <div class="chips" id="presets"></div>
+    </div>
+
+    <div class="card" id="result" style="display:none;"></div>
+
+    <div class="card">
+      <div class="stats">
+        <div class="stat">Logged items<strong id="sCount">0</strong></div>
+        <div class="stat">Diversion rate (R)<strong id="sRate">0.0%</strong></div>
+        <div class="stat">Diverted mass<strong id="sMass">0.00 kg</strong></div>
+        <div class="stat">Avoided CO2e (est.)<strong id="sCo2">0.00 kg</strong></div>
+      </div>
+      <ul id="history"></ul>
+    </div>
+  </div>
+
+  <script>
+    const RULES = [
+      {
+        match: ["greasy", "pizza box", "oil", "soiled", "paper cup", "coffee pouch", "blister"],
+        stream: "Residual / Non-recyclable",
+        color: "#495057",
+        diverted: false,
+        mass: 0.25,
+        deltaFactor: 0,
+        tip: "Grease or laminated plastic layers contaminate paper and plastic recycling batches. Keep clean dry cardboard separate."
+      },
+      {
+        match: ["battery", "batteries", "phone", "cable", "charger", "bulb", "electronics"],
+        stream: "E-waste / Hazardous Drop-off",
+        color: "#b02a37",
+        diverted: true,
+        mass: 0.12,
+        deltaFactor: 3.1,
+        tip: "Never put batteries or electronics in household bins. Take them to a supermarket or municipal drop-off point."
+      },
+      {
+        match: ["pet", "bottle", "plastic", "aluminum", "can", "tin", "metal", "foil"],
+        stream: "Plastic & Metal Stream (Yellow bin in HU)",
+        color: "#c99700",
+        diverted: true,
+        mass: 0.04,
+        deltaFactor: 2.2,
+        tip: "Empty liquids and crush bottles or cans flat to save bin space; check local rules for caps."
+      },
+      {
+        match: ["paper", "cardboard", "newspaper", "magazine", "carton", "box"],
+        stream: "Paper & Cardboard Stream (Blue bin in HU)",
+        color: "#0d6efd",
+        diverted: true,
+        mass: 0.30,
+        deltaFactor: 1.1,
+        tip: "Flatten boxes and remove plastic tape or bubble wrap liners before recycling."
+      },
+      {
+        match: ["glass", "jar", "wine bottle"],
+        stream: "Glass Stream (White / Green glass bin)",
+        color: "#198754",
+        diverted: true,
+        mass: 0.35,
+        deltaFactor: 0.5,
+        tip: "Rinse out food residue and separate metal lids into the metal/plastic stream."
+      },
+      {
+        match: ["banana", "peel", "coffee grounds", "apple", "vegetable", "organic", "compost"],
+        stream: "Organic / Compost Stream",
+        color: "#6f4e37",
+        diverted: true,
+        mass: 0.18,
+        deltaFactor: 0.6,
+        tip: "Compost plant scraps without plastic stickers or bags to cut landfill methane."
+      }
+    ];
+
+    const PRESETS = [
+      "PET bottle",
+      "Aluminum can",
+      "Greasy pizza box",
+      "Cardboard box",
+      "Glass jar",
+      "Dead battery",
+      "Coffee grounds"
+    ];
+
+    const logs = [];
+    const itemInput = document.getElementById("itemInput");
+    const massInput = document.getElementById("massInput");
+    const resultEl = document.getElementById("result");
+
+    const presetsEl = document.getElementById("presets");
+    PRESETS.forEach(label => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip";
+      btn.textContent = label;
+      btn.onclick = () => {
+        itemInput.value = label;
+        classifyAndLog();
+      };
+      presetsEl.appendChild(btn);
+    });
+
+    function classify(text) {
+      const q = text.toLowerCase();
+      for (const rule of RULES) {
+        if (rule.match.some(k => q.includes(k))) return rule;
+      }
+      return {
+        match: [],
+        stream: "Residual Waste (Verify local rules)",
+        color: "#5c636a",
+        diverted: false,
+        mass: 0.15,
+        deltaFactor: 0,
+        tip: "Composite or unlabeled items are safer in residual waste than contaminating clean recyclables."
+      };
+    }
+
+    function classifyAndLog() {
+      const text = itemInput.value.trim();
+      if (!text) return;
+      const rule = classify(text);
+      const customMass = parseFloat(massInput.value);
+      const mass = Number.isFinite(customMass) && customMass > 0 ? customMass : rule.mass;
+      const co2 = rule.diverted ? mass * rule.deltaFactor : 0;
+
+      logs.unshift({ text, stream: rule.stream, diverted: rule.diverted, mass, co2 });
+
+      resultEl.style.display = "block";
+      resultEl.innerHTML = `
+        <span class="badge" style="background:${rule.color}">${rule.stream}</span>
+        <div><strong>Item:</strong> ${text.replace(/</g, "&lt;")} (${mass.toFixed(2)} kg)</div>
+        <div><strong>Guidance:</strong> ${rule.tip}</div>
+        <div><strong>Estimated avoided emissions:</strong> ${co2.toFixed(2)} kg CO2e (conservative reference factor)</div>
+      `;
+
+      renderStats();
+      massInput.value = "";
+    }
+
+    function renderStats() {
+      const totalMass = logs.reduce((s, x) => s + x.mass, 0);
+      const divertedMass = logs.filter(x => x.diverted).reduce((s, x) => s + x.mass, 0);
+      const totalCo2 = logs.reduce((s, x) => s + x.co2, 0);
+      const rate = totalMass > 0 ? (divertedMass / totalMass) * 100 : 0;
+
+      document.getElementById("sCount").textContent = logs.length;
+      document.getElementById("sRate").textContent = `${rate.toFixed(1)}%`;
+      document.getElementById("sMass").textContent = `${divertedMass.toFixed(2)} kg`;
+      document.getElementById("sCo2").textContent = `${totalCo2.toFixed(2)} kg`;
+
+      const historyEl = document.getElementById("history");
+      historyEl.innerHTML = logs.slice(0, 6).map(x =>
+        `<li>${x.text.replace(/</g, "&lt;")} — ${x.stream} (${x.mass.toFixed(2)} kg)</li>`
+      ).join("");
+    }
+
+    document.getElementById("sortBtn").addEventListener("click", classifyAndLog);
+    itemInput.addEventListener("keydown", e => {
+      if (e.key === "Enter") classifyAndLog();
+    });
+  </script>
+</body>
+  </html>
+  
